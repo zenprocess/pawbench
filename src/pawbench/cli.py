@@ -137,6 +137,13 @@ def _run_scenario(
                 if not a.error:
                     all_agents.append(a)
 
+    # Count failures over every agent, including those excluded from the averages below
+    every_agent = [a for c in all_cr for a in c.agents]
+    failures = [e for a in every_agent for e in a.request_errors]
+    sr.request_count = sum(len(a.turns) + bool(a.error) for a in every_agent)
+    sr.error_count = len(failures)
+    sr.errors = list(dict.fromkeys(failures))[:5]
+
     single_crs = [c for c in all_cr if c.concurrency == 1]
     sr.single_tok_s = sum(c.per_agent_tok_s for c in single_crs) / max(len(single_crs), 1)
     if all_cr:
@@ -324,6 +331,9 @@ def main():
                 for shape in orchestration_shapes:
                     res = asyncio.run(run_with_shape(args.endpoint, model, scenario, shape))
                     shape_results.append(res.to_dict())
+                    shape_errors = [res.error] if res.error else res.request_errors
+                    if shape_errors and not args.json:
+                        print(f"\n    ERRORS in shape {shape.value}: {len(shape_errors)} ({shape_errors[0]})", end="")
                     # Quick DQS on the orchestration result using its avg_quality
                     bd = compute_dqs(
                         quality=res.avg_quality,
@@ -357,6 +367,8 @@ def main():
                     f" tok/s={sr.single_tok_s:.1f}  quality={sr.avg_quality:.0%}"
                     f"  steer={sr.steering_rate:.0%}  dqs={sd.composite:.2f}"
                 )
+                if sr.error_count:
+                    print(f"    ERRORS: {sr.error_count}/{sr.request_count} requests failed ({sr.errors[0]})")
 
     # Raw saturation test
     saturation_curve = []

@@ -31,6 +31,60 @@ Rules:
 - Do NOT explain what you did
 - ONLY the CACP fields, nothing else"""
 
+MISSING_TOOL_RESULT = "(no result provided by scenario)"
+
+
+def describe_error(e: BaseException) -> str:
+    """One-line, non-empty description of an exception (str() of a timeout is empty)."""
+    return (" ".join(str(e).split()) or type(e).__name__)[:200]
+
+
+def tool_transcript(turn: TurnResult, turn_num: int, injected: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Replay a tool-calling turn: one assistant message, then one tool message per call.
+
+    Injected results are matched to calls by explicit id, then by function name, then
+    in order. A call left without a result gets a placeholder, because every
+    tool_call id must be answered. Results beyond the number of calls are dropped,
+    because there is no call they could answer.
+    """
+    ids: list[str] = []
+    for i, tc in enumerate(turn.tool_calls):
+        call_id = tc.get("id")
+        # Some servers omit ids or repeat one; each call needs its own.
+        ids.append(call_id if call_id and call_id not in ids else f"call_{turn_num}_{i}")
+    names = [tc["function"]["name"] for tc in turn.tool_calls]
+
+    contents: dict[int, str] = {}
+    pending = list(injected)
+    matchers: list[Callable[[dict[str, Any], int], bool]] = [
+        lambda tr, i: tr.get("tool_call_id") == ids[i],
+        lambda tr, i: tr.get("name") == names[i],
+        lambda tr, i: True,
+    ]
+    for matches in matchers:
+        unmatched = []
+        for tr in pending:
+            slot = next((i for i in range(len(ids)) if i not in contents and matches(tr, i)), None)
+            if slot is None:
+                unmatched.append(tr)
+            else:
+                contents[slot] = tr["content"]
+        pending = unmatched
+
+    assistant: dict[str, Any] = {
+        "role": "assistant",
+        "content": turn.output_text or None,
+        "tool_calls": [
+            {"id": call_id, "type": "function", "function": tc["function"]} for call_id, tc in zip(ids, turn.tool_calls)
+        ],
+    }
+    if turn.reasoning_text is not None:
+        assistant["reasoning_content"] = turn.reasoning_text
+    return [assistant] + [
+        {"role": "tool", "tool_call_id": call_id, "content": contents.get(i, MISSING_TOOL_RESULT)}
+        for i, call_id in enumerate(ids)
+    ]
+
 
 async def execute_turn(
     session: aiohttp.ClientSession,
@@ -64,7 +118,9 @@ async def execute_turn(
             json=payload,
             timeout=aiohttp.ClientTimeout(total=timeout),
         ) as resp:
-            resp.raise_for_status()
+            if resp.status >= 400:
+                # The body says why the provider rejected the request
+                raise RuntimeError(f"HTTP {resp.status}: {(await resp.text()).strip()}")
             async for raw_line in resp.content:
                 line = raw_line.decode("utf-8", errors="replace").strip()
                 if not line.startswith("data: "):
@@ -74,6 +130,8 @@ async def execute_turn(
                     break
                 try:
                     chunk = json.loads(data)
+                    if chunk.get("error"):  # failure reported inside a 200 stream
+                        raise RuntimeError(f"stream error: {json.dumps(chunk['error'])}")
                     delta = chunk["choices"][0]["delta"]
                     usage = chunk.get("usage")
 
@@ -82,6 +140,9 @@ async def execute_turn(
 
                     if delta.get("content"):
                         chunks_text.append(delta["content"])
+
+                    if isinstance(delta.get("reasoning_content"), str):
+                        result.reasoning_text = (result.reasoning_text or "") + delta["reasoning_content"]
 
                     if delta.get("tool_calls"):
                         for tc in delta["tool_calls"]:
@@ -121,7 +182,7 @@ async def execute_turn(
             result.decode_tok_s = result.completion_tokens / decode_time
 
     except Exception as e:
-        result.error = str(e)[:200]
+        result.error = describe_error(e)
 
     return result
 
@@ -143,29 +204,9 @@ async def run_agent(
     for turn_spec in agent["turns"]:
         turn_num = turn_spec["turn"]
 
-        # Inject tool results from previous turn
-        if "inject_tool_results" in turn_spec:
-            for tr in turn_spec["inject_tool_results"]:
-                tool_call_id = tr.get("tool_call_id", "auto")
-                if tool_call_id == "auto" and ar.turns:
-                    last_turn = ar.turns[-1]
-                    if last_turn.tool_calls:
-                        tool_call_id = last_turn.tool_calls[0].get("id", f"call_{turn_num}")
-                    else:
-                        tool_call_id = f"call_{turn_num}"
-
-                if ar.turns and ar.turns[-1].tool_calls:
-                    messages.append(
-                        {
-                            "role": "assistant",
-                            "content": ar.turns[-1].output_text or None,
-                            "tool_calls": [
-                                {"id": tc.get("id", tool_call_id), "type": "function", "function": tc["function"]}
-                                for tc in ar.turns[-1].tool_calls
-                            ],
-                        }
-                    )
-                    messages.append({"role": "tool", "tool_call_id": tool_call_id, "content": tr["content"]})
+        # Replay the previous turn's tool calls with the results the scenario provides
+        if ar.turns and ar.turns[-1].tool_calls:
+            messages.extend(tool_transcript(ar.turns[-1], turn_num, turn_spec.get("inject_tool_results", [])))
 
         if turn_spec.get("content"):
             messages.append({"role": "user", "content": turn_spec["content"]})
@@ -220,7 +261,7 @@ async def run_parallel_dispatch(
 
     for r in results:
         if isinstance(r, Exception):
-            cr.agents.append(AgentResult(agent_id="error", agent_name="error", error=str(r)[:200]))
+            cr.agents.append(AgentResult(agent_id="error", agent_name="error", error=describe_error(r)))
         else:
             cr.agents.append(r)
             cr.total_tokens += r.total_completion_tokens

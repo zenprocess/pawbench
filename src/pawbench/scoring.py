@@ -79,6 +79,9 @@ def json_format_validator(required_fields: list[str] | None = None) -> Callable[
 
 def score_turn(turn_spec: dict[str, Any], result: TurnResult) -> float:
     """Score quality 0-1 based on expected outcomes defined in the scenario."""
+    if result.error:
+        return 0.0
+
     expect = turn_spec.get("expect", {})
     scores: list[float] = []
 

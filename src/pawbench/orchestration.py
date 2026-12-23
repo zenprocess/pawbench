@@ -70,6 +70,12 @@ class OrchestrationResult:
     total_tokens: int = 0
     error: str = ""
 
+    @property
+    def request_errors(self) -> list[str]:
+        """Errors from every agent, including the merge turn."""
+        agents = self.agents + ([self.merge_turn] if self.merge_turn else [])
+        return [e for a in agents for e in a.request_errors]
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "shape": self.shape,
@@ -80,6 +86,7 @@ class OrchestrationResult:
             "agent_count": len(self.agents),
             "had_merge_turn": self.merge_turn is not None,
             "error": self.error,
+            "request_errors": self.request_errors,
         }
 
 
@@ -116,7 +123,7 @@ async def _run_parallel(
     """Parallel execution — all agents launched simultaneously, no coordination."""
     import asyncio
 
-    from pawbench.engine import run_agent  # lazy
+    from pawbench.engine import describe_error, run_agent  # lazy
 
     tools_schema = scenario["tools_schema"]
     tasks = [run_agent(session, endpoint, model, a, tools_schema, system_prompt) for a in scenario["agents"]]
@@ -124,7 +131,7 @@ async def _run_parallel(
     results: list[AgentResult] = []
     for item in raw:
         if isinstance(item, BaseException):
-            results.append(AgentResult(agent_id="error", agent_name="error", error=str(item)[:200]))
+            results.append(AgentResult(agent_id="error", agent_name="error", error=describe_error(item)))
         elif isinstance(item, AgentResult):
             results.append(item)
         else:
@@ -190,7 +197,7 @@ async def run_with_shape(
     """Execute a scenario under a specific orchestration shape."""
     import aiohttp  # lazy
 
-    from pawbench.engine import DEFAULT_SYSTEM_PROMPT, run_agent  # lazy
+    from pawbench.engine import DEFAULT_SYSTEM_PROMPT, describe_error, run_agent  # lazy
 
     if system_prompt is None:
         system_prompt = DEFAULT_SYSTEM_PROMPT
@@ -222,7 +229,7 @@ async def run_with_shape(
             else:  # pragma: no cover - exhaustive
                 out.error = f"unhandled shape: {shape}"
     except Exception as e:  # network/endpoint failure
-        out.error = str(e)[:200]
+        out.error = describe_error(e)
 
     out.wall_time_ms = (time.perf_counter() - wall_start) * 1000
 
