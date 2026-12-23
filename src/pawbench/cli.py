@@ -5,9 +5,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import sys
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 import requests
 
@@ -42,19 +44,77 @@ def _get_model(endpoint: str) -> str:
         return "unknown"
 
 
+class ScenarioError(ValueError):
+    """A scenario file that cannot be read or does not match the scenario schema."""
+
+
+def _missing(obj: Any, where: str, fields: dict[str, type]) -> list[str]:
+    """Describe every field of `obj` that is absent, empty or of the wrong type."""
+    if not isinstance(obj, dict):
+        return [f"{where} must be a JSON object"]
+    return [
+        f"{where} needs a non-empty '{key}' ({kind.__name__})"
+        for key, kind in fields.items()
+        if not isinstance(obj.get(key), kind) or not obj[key]
+    ]
+
+
+def _scenario_problems(data: Any) -> list[str]:
+    """Check `data` against the fields the engine reads; an empty list means it is runnable."""
+    problems = _missing(data, "scenario", {"id": str, "name": str, "agents": list})
+    if problems:
+        return problems
+
+    if not isinstance(data.get("tools_schema"), list):
+        problems.append("scenario needs a 'tools_schema' (list)")
+    else:
+        for i, tool in enumerate(data["tools_schema"]):
+            function = tool.get("function") if isinstance(tool, dict) else None
+            problems += _missing(function, f"tools_schema[{i}].function", {"name": str})
+
+    for i, agent in enumerate(data["agents"]):
+        agent_problems = _missing(agent, f"agents[{i}]", {"id": str, "name": str, "turns": list})
+        problems += agent_problems
+        if agent_problems:
+            continue
+        for j, turn in enumerate(agent["turns"]):
+            problems += _missing(turn, f"agents[{i}].turns[{j}]", {"turn": int})
+    return problems
+
+
 def _load_scenarios(scenario_paths: list[Path] | None = None) -> list[dict]:
+    """Load the given scenario files, or every built-in scenario when none are given.
+
+    A file the user asked for must be a valid scenario, so any problem raises
+    ScenarioError. The built-in directory also holds supporting JSON that is not a
+    scenario; those files are skipped with a note on stderr.
+    """
     if scenario_paths:
         scenarios = []
         for p in scenario_paths:
-            with open(p) as f:
-                scenarios.append(json.load(f))
+            try:
+                with open(p) as f:
+                    data = json.load(f)
+            except OSError as e:
+                raise ScenarioError(f"cannot read scenario {p}: {e.strerror or e}") from e
+            except ValueError as e:  # invalid JSON or undecodable text
+                raise ScenarioError(f"scenario {p} is not valid JSON: {e}") from e
+            problems = _scenario_problems(data)
+            if problems:
+                raise ScenarioError(f"{p} is not a valid scenario: {'; '.join(problems)}")
+            scenarios.append(data)
         return scenarios
 
     # Load all built-in scenarios
     scenarios = []
     for p in sorted(SCENARIOS_DIR.glob("*.json")):
         with open(p) as f:
-            scenarios.append(json.load(f))
+            data = json.load(f)
+        problems = _scenario_problems(data)
+        if problems:
+            print(f"  [note] skipping built-in {p.name}: {'; '.join(problems)}", file=sys.stderr)
+            continue
+        scenarios.append(data)
     return scenarios
 
 
@@ -183,6 +243,14 @@ def main():
 
     conc_levels = [int(c) for c in args.concurrency.split(",")]
 
+    # Load scenarios before contacting the endpoint, so a bad file fails immediately
+    scenarios: list[dict] = []
+    if not args.saturation_only:
+        try:
+            scenarios = _load_scenarios([Path(p) for p in args.scenario] if args.scenario else None)
+        except ScenarioError as e:
+            parser.exit(2, f"{parser.prog}: error: {e}\n")
+
     # Mock / record mode setup
     mock_endpoint: MockEndpoint | None = None
     if args.mock:
@@ -211,8 +279,6 @@ def main():
     all_concurrency_data: dict[int, list] = {}
 
     if not args.saturation_only:
-        scenario_paths = [Path(p) for p in args.scenario] if args.scenario else None
-        scenarios = _load_scenarios(scenario_paths)
         # Spec 009/B6 — apply context tier transformation
         scenarios = [_apply_context_tier(s, args.context_tier) for s in scenarios]
 
