@@ -7,7 +7,8 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-SCHEMA_PATH = Path(__file__).resolve().parent.parent.parent / "leaderboard" / "schema.json"
+# Lives inside the package so that it is shipped in the wheel and found after a regular install.
+SCHEMA_PATH = Path(__file__).resolve().parent / "leaderboard_schema.json"
 
 
 def _load_schema() -> dict:

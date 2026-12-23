@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from pawbench.leaderboard import render_leaderboard, submit, validate_submission
+import pawbench
+from pawbench.leaderboard import SCHEMA_PATH, render_leaderboard, submit, validate_submission
 
 VALID_SUBMISSION = {
     "model": "Qwen3-Coder-80B-FP8",
@@ -54,6 +55,11 @@ def results_dir(tmp_path: Path) -> Path:
 
 
 class TestValidateSubmission:
+    def test_schema_is_inside_the_package(self) -> None:
+        """Only files under the package directory are shipped in the wheel."""
+        assert SCHEMA_PATH.is_relative_to(Path(pawbench.__file__).resolve().parent)
+        assert SCHEMA_PATH.is_file()
+
     def test_valid_submission(self, valid_file: Path) -> None:
         errors = validate_submission(valid_file)
         assert errors == []
