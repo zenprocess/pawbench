@@ -10,7 +10,7 @@ Public leaderboard for PawBench benchmark results.
    pawbench --endpoint http://localhost:8000 --output results/
    ```
 
-2. Create a submission JSON file that conforms to `schema.json`. See `example_submission.json` for reference.
+2. Create a submission JSON file that conforms to [`leaderboard_schema.json`](../src/pawbench/leaderboard_schema.json). See `example_submission.json` for reference.
 
    You can validate your submission locally:
 
@@ -42,7 +42,7 @@ Open `leaderboard/site/index.html` in a browser, or visit the GitHub Pages deplo
 
 ## Schema
 
-All submissions must validate against `schema.json`. Required fields:
+All submissions must validate against [`leaderboard_schema.json`](../src/pawbench/leaderboard_schema.json). Required fields:
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -56,4 +56,4 @@ All submissions must validate against `schema.json`. Required fields:
 | `timestamp` | string | ISO 8601 timestamp |
 | `pawbench_version` | string | PawBench version used |
 
-See `schema.json` for the full specification including optional fields.
+See [`leaderboard_schema.json`](../src/pawbench/leaderboard_schema.json) for the full specification including optional fields.
