@@ -25,6 +25,10 @@ def _cpct(v: float) -> str:
     return f"{RD}{v:.0%}{R}"
 
 
+def _as_dict(s: Any) -> dict[str, Any]:
+    return s if isinstance(s, dict) else asdict(s)
+
+
 def print_report(report: BenchmarkReport) -> None:
     mc = report.model_card
     gpu_name = mc.gpu.get("name", "?") if mc.gpu else "?"
@@ -55,6 +59,15 @@ def print_report(report: BenchmarkReport) -> None:
                 f"{_cpct(s['steering_rate']):>14s}  "
                 f"{s['useful_ratio']:>6.0%}"
             )
+
+        failed = [s for s in map(_as_dict, report.scenarios) if s.get("error_count")]
+        if failed:
+            print(f"\n  {B}{RD}REQUEST ERRORS — failed requests score 0, so these results are not valid{R}")
+            print(f"  {'─' * 76}")
+            for s in failed:
+                print(f"  {s['scenario_name'][:35]:35s} {s['error_count']}/{s['request_count']} requests failed")
+                for message in s["errors"]:
+                    print(f"    {message}")
 
     # Dim 1
     d1 = report.dim1_throughput

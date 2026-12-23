@@ -153,6 +153,10 @@ Scenarios follow this JSON schema:
 | `steering_followed` | Whether this turn tests a steering/nudge response |
 | `steering_keywords` | Keywords indicating the model followed the steering event |
 
+### How Injected Tool Results Are Matched
+
+Before each turn, the previous turn's tool calls are replayed as one assistant message followed by one tool message per call. Each injected result is matched to a call by explicit `tool_call_id`, then by `name`, then in order. A call without a result is answered with a placeholder, and results beyond the number of calls are dropped.
+
 ## Writing Custom Scenarios
 
 1. Create a JSON file following the format above

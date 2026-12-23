@@ -20,6 +20,8 @@ class TurnResult:
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     tool_call_correct: bool = False
     output_text: str = ""
+    # None when the provider sent no reasoning_content, so it is only passed back if received
+    reasoning_text: str | None = None
     format_compliant: bool = False
     format_fields: dict[str, Any] = field(default_factory=dict)
     quality_score: float = 0.0
@@ -44,6 +46,12 @@ class AgentResult:
     format_compliance_rate: float = 0.0
     steering_success: bool = False
     error: str = ""
+
+    @property
+    def request_errors(self) -> list[str]:
+        """Every error this agent hit: failed turns, or the crash that ended it."""
+        errors = [t.error for t in self.turns if t.error]
+        return errors + [self.error] if self.error else errors
 
 
 @dataclass
@@ -88,6 +96,11 @@ class ScenarioReport:
     steering_rate: float = 0.0
     nudge_response_quality: float = 0.0
     sandbox_score: float = 0.0
+    # Failed requests score 0, so with a non-zero error_count the scores above do not
+    # measure the model alone. errors holds the first few distinct messages.
+    request_count: int = 0
+    error_count: int = 0
+    errors: list[str] = field(default_factory=list)
 
 
 @dataclass

@@ -129,6 +129,9 @@ Aggregated results from one scenario across all concurrency levels.
 | `tokens_per_turn` | `float` | Average tokens per turn |
 | `steering_rate` | `float` | Steering success rate |
 | `nudge_response_quality` | `float` | Quality on nudge turns |
+| `request_count` | `int` | Requests attempted |
+| `error_count` | `int` | Requests that failed; when non-zero, the scores are not a valid measure of the model |
+| `errors` | `list[str]` | First five distinct error messages |
 
 ## Scoring Functions
 
